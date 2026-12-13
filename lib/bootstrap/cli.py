@@ -59,8 +59,8 @@ EXIT_INCOMPLETE = 3
 SETUP_STATUSES = {EXIT_READY: "READY", EXIT_DECLINED: "SKIPPED", EXIT_INCOMPLETE: "INCOMPLETE"}
 # Skills and global agent instructions belong to fleet; dotfiles never runs it.
 FLEET_HINT = (
-    "Agent skills and instructions come from RedHot099/fleet: "
-    "gh repo clone RedHot099/fleet ~/projects/fleet, "
+    "Agent skills and instructions come from jkeichner/fleet: "
+    "gh repo clone jkeichner/fleet ~/projects/fleet, "
     "then ~/projects/fleet/bin/fleet plan and ~/projects/fleet/bin/fleet apply."
 )
 WORKFLOW_ERRORS = (

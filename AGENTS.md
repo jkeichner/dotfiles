@@ -55,7 +55,7 @@ The sudo password belongs to the user's terminal alone: sudo reads it there. Kee
 
 ## Agents and skills
 
-Agent skills, global agent instructions (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and pstack model teams come from the separate `RedHot099/fleet` repository. dotfiles does not install, change, or remove them, and never runs fleet's code.
+Agent skills, global agent instructions (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and pstack model teams come from the separate `jkeichner/fleet` repository. dotfiles does not install, change, or remove them, and never runs fleet's code.
 
 ## Verification
 

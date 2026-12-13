@@ -118,7 +118,7 @@ class DefaultPlanApplyTests(unittest.TestCase):
         self.assertTrue(all(item.status == "WARN" and "waiting for login" in item.message for item in units))
 
     def test_integrations_leave_fleet_owned_paths_alone(self):
-        # RedHot099/fleet owns skills, global agent instructions and model
+        # jkeichner/fleet owns skills, global agent instructions and model
         # teams; a plan or apply here must never create, replace or remove them.
         catalog = self.repository.workflow(WorkflowId.INTEGRATIONS).workspace.public_catalog
         selected = frozenset(item.id for item in catalog.values() if item.visible)
@@ -130,7 +130,7 @@ class DefaultPlanApplyTests(unittest.TestCase):
             self.state,
             IntegrationsRequest(selected - agents, agents),
             self.evidence,
-            github_keys={"RedHot099": (KEY,)},
+            github_keys={"jkeichner": (KEY,)},
         )
         targets = [str(item.data["target"]) for item in plan.actions if "target" in item.data]
         self.assertTrue(targets)

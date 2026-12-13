@@ -58,7 +58,7 @@ Desktop keeps the Google Calendar Snooze and Todoist widgets and does not instal
 
 ## Agents and credentials
 
-The curated agents are Claude Code, Codex, OpenCode, and Cursor Agent. Omarchy installs their CLIs; the bootstrap only configures them and queues their logins. Agent skills, global agent instructions, and pstack model teams come from the separate `RedHot099/fleet` repository; `./bootstrap setup` ends by printing the fleet commands to run.
+The curated agents are Claude Code, Codex, OpenCode, and Cursor Agent. Omarchy installs their CLIs; the bootstrap only configures them and queues their logins. Agent skills, global agent instructions, and pstack model teams come from the separate `jkeichner/fleet` repository; `./bootstrap setup` ends by printing the fleet commands to run.
 
 The repository stores no tokens, sessions, browser profiles, rclone configuration, private SSH keys, host fingerprints, or `known_hosts` entries.
 
