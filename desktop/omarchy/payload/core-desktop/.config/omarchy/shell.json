@@ -1,15 +1,15 @@
 {
   "version": 1,
   "idle": {
-    "screensaver": 600,
-    "lock": 900
+    "screensaver": 120,
+    "lock": 300
   },
   "dock": {
     "visibility": "off"
   },
   "bar": {
     "position": "top",
-    "transparent": false,
+    "background": "opaque",
     "layout": {
       "left": [
         { "id": "omarchy.menu" },
@@ -20,9 +20,10 @@
         { "id": "omarchy.microphone" }
       ],
       "center": [
-        { "id": "omarchy.clock", "format": "dddd HH:mm", "formatAlt": "d MMMM 'W'ww yyyy", "verticalFormat": "HH\n—\nmm" }
+        { "id": "omarchy.clock", "format": "dddd HH:mm", "formatAlt": "d MMMM 'W'ww yyyy", "weekStartDay": "monday" }
       ],
       "centerEnd": [
+        { "id": "omarchy.keyboard-layout" },
         {
           "id": "omarchy.elsewhen",
           "cities": [
@@ -37,13 +38,14 @@
         { "id": "omarchy.system-update" }
       ],
       "right": [
-        { "id": "omarchy.keyboard-layout" },
-        { "id": "bar-orientation-tray" },
+        { "id": "omarchy.tray" },
         { "id": "omarchy.tailscale" },
         { "id": "kuba.agents" },
         { "id": "kuba.tasks", "refreshIntervalSec": 60 },
+        { "id": "kuba.compute", "refreshIntervalSec": 15 },
         { "id": "omarchy.bluetooth" },
         { "id": "omarchy.network" },
+        { "id": "omarchy.mv7plus" },
         { "id": "omarchy.audio" },
         { "id": "omarchy.monitor" },
         { "id": "omarchy.power" }
@@ -51,37 +53,7 @@
     }
   },
   "plugins": [
-    { "id": "kuba.notifications" },
-    {
-      "id": "bar-orientation",
-      "layouts": {
-        "vertical": {
-          "left": [
-            { "id": "omarchy.menu" },
-            { "id": "omarchy.tailscale" },
-            { "id": "kuba.agents" },
-            { "id": "kuba.tasks", "refreshIntervalSec": 60 },
-            { "id": "omarchy.bluetooth" },
-            { "id": "omarchy.network" },
-            { "id": "omarchy.audio" },
-            { "id": "omarchy.monitor" },
-            { "id": "omarchy.power" },
-            { "id": "bar-orientation-tray", "revealDown": true }
-          ],
-          "center": [
-            { "id": "omarchy.indicators" },
-            { "id": "omarchy.microphone" },
-            { "id": "omarchy.clock", "format": "dddd HH:mm", "formatAlt": "d MMMM 'W'ww yyyy", "verticalFormat": "HH\n—\nmm" },
-            { "id": "omarchy.keyboard-layout" },
-            { "id": "omarchy.weather" },
-            { "id": "omarchy.system-update" }
-          ],
-          "right": [
-            { "id": "omarchy.workspaces" }
-          ]
-        }
-      }
-    }
+    { "id": "kuba.notifications" }
   ],
   "disabledPlugins": [
     "omarchy.notifications"

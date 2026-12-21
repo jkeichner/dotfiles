@@ -7,7 +7,11 @@ end)
 require("hypr.monitors")
 require("hypr.input")
 require("hypr.bindings")
-require("hypr.looknfeel")
+if ultrawide_oled then
+  omarchy_monitor_panel_settings = false
+else
+  require("hypr.looknfeel")
+end
 require("hypr.autostart")
 require("default.hypr.toggles")
 
@@ -25,8 +29,12 @@ o.window("^steam$", { workspace = "5 silent" })
 o.window("^chromium$", { workspace = "6 silent" })
 -- Big Picture opens as an oversized float (e.g. 2560x1600 on a 1080p panel).
 o.window({ class = "^steam$", title = "^Steam Big Picture Mode$" }, { fullscreen = true })
--- Same share of the screen as 2200x1100 on the 3440x1440 ultrawide.
-o.window("^org.omarchy.btop$", { size = { "(monitor_w*0.64)", "(monitor_h*0.76)" }, center = true })
+if ultrawide_oled then
+  o.window({ class = "^steam$", title = "^Steam$" }, { float = true, size = { 2200, 1100 }, center = true })
+  o.window("^org.omarchy.btop$", { size = { 2200, 1100 }, center = true })
+else
+  o.window("^org.omarchy.btop$", { size = { "(monitor_w*0.64)", "(monitor_h*0.76)" }, center = true })
+end
 
 -- GPU variables come from Omarchy's default/hypr/nvidia.lua, which detects the card.
 hl.env("HYPRCURSOR_THEME", "Maverick Pointy Dark")

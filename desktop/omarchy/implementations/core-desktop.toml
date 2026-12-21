@@ -1,8 +1,14 @@
 schema = 2
 id = "core-desktop"
 monitor_profiles = true
-# The shell, its bar gestures, and the bar-orientation plugin rewrite it.
-seed_targets = [".config/omarchy/shell.json"]
+# The shell rewrites this file when widgets are moved.
+# Keep site-specific compute endpoints and locally installed service versions.
+seed_targets = [
+  ".config/omarchy/shell.json",
+  ".config/omarchy/plugins/kuba.compute/manifest.json",
+  ".config/omarchy/plugins/kuba.compute/Service.qml",
+  ".config/omarchy/plugins/kuba.compute/compute-widget-helper",
+]
 
 [[files]]
 source = "payload/core-desktop"

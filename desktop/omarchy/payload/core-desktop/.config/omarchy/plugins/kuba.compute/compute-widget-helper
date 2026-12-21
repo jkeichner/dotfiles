@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Helper CLI for the `kuba.compute` Omarchy Quickshell bar widget.
+
+Pure Python 3 standard library. Returns `contractVersion: 1` JSON envelopes on stdout:
+  compute-widget-helper snapshot
+  compute-widget-helper take <gpu|cpu|all> [--now]
+  compute-widget-helper give <gpu|cpu|all>
+  compute-widget-helper notify <title> <body>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+from typing import Any
+
+CONTRACT_VERSION = 1
+ACTIVE_STATES = frozenset(
+    {"starting", "uploading", "running", "stopping", "frozen", "downloading", "unknown"}
+)
+DEFAULT_SSH_TIMEOUT_S = 3.5
+DEFAULT_EXEC_TIMEOUT_S = 3.0
+TAKE_TIMEOUT_S = 300.0
+FAST_ACTION_TIMEOUT_S = 45.0
+RESOURCE_ORDER = ("omarchy-gpu", "omarchy-cpu", "colab-gpu", "colab-cpu")
+DEFAULT_TITLES = {
+    "omarchy-gpu": "Omarchy GPU",
+    "omarchy-cpu": "Omarchy CPU",
+    "colab-gpu": "Colab GPU",
+    "colab-cpu": "Colab CPU",
+}
+
+
+def load_cli_settings() -> dict[str, str]:
+    """Read optional ~/.config/compute/cli.toml without failing on missing/unknown fields."""
+    cfg_path = Path(
+        os.environ.get("COMPUTE_CLI_CONFIG") or "~/.config/compute/cli.toml"
+    ).expanduser()
+    data: dict[str, Any] = {}
+    if cfg_path.is_file():
+        try:
+            data = tomllib.loads(cfg_path.read_text())
+        except (OSError, tomllib.TOMLDecodeError):
+            data = {}
+    home = Path.home()
+    default_exec = str(home / ".local" / "bin" / "compute-exec")
+    default_compute = str(home / ".local" / "bin" / "compute")
+    exec_cmd = str(data.get("exec_command") or "")
+    if not exec_cmd:
+        exec_cmd = default_exec if Path(default_exec).is_file() else "compute-exec"
+    compute_bin = os.environ.get("COMPUTE_CLI_BIN") or (
+        default_compute if Path(default_compute).is_file() else (shutil.which("compute") or "compute")
+    )
+    return {
+        "ssh_command": str(data.get("ssh_command") or "ssh"),
+        "m93_target": str(data.get("m93_target") or ""),
+        "remote_command": str(data.get("remote_command") or "compute"),
+        "exec_command": exec_cmd,
+        "compute_bin": compute_bin,
+    }
+
+
+def _reservations_path() -> Path | None:
+    env_dir = os.environ.get("COMPUTE_EXEC_STATE_DIR")
+    if env_dir:
+        p = Path(env_dir).expanduser() / "reservations.json"
+        return p if p.is_file() else None
+    for candidate in ("~/.local/state/compute", "~/.local/state/compute-exec"):
+        p = Path(candidate).expanduser() / "reservations.json"
+        if p.is_file():
+            return p
+    return None
+
+
+def read_local_reservations(
+    now: float | None = None,
+) -> tuple[dict[str, dict[str, Any]], bool]:
+    """Read active local reservations from compute-exec state dir (sub-millisecond).
+
+    Returns (active_reservations, file_present). When file_present is True, the local
+    file is authoritative for Omarchy reservation state even before m93's next poll tick.
+    """
+    path = _reservations_path()
+    if path is None:
+        return {}, False
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}, False
+    if not isinstance(raw, dict):
+        return {}, False
+    t = time.time() if now is None else now
+    active: dict[str, dict[str, Any]] = {}
+    for res, info in raw.items():
+        if not isinstance(info, dict):
+            continue
+        until = info.get("until")
+        since = info.get("since")
+        if until is None or (isinstance(until, (int, float)) and float(until) > t):
+            active[str(res)] = {
+                "since": float(since) if isinstance(since, (int, float)) else None,
+                "until": float(until) if isinstance(until, (int, float)) else None,
+            }
+    return active, True
+
+
+def _fetch_m93_summary(
+    settings: dict[str, str], timeout_s: float = DEFAULT_SSH_TIMEOUT_S
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Fetch GET /v1/summary from m93 over a single non-interactive SSH relay call."""
+    if not settings["m93_target"]:
+        return None, "Set m93_target in ~/.config/compute/cli.toml"
+    envelope = {
+        "method": "GET",
+        "path": "/v1/summary",
+        "actor": {"kind": "owner", "host": "omarchy", "thread": ""},
+        "body": None,
+    }
+    argv = [
+        settings["ssh_command"],
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        f"ConnectTimeout={max(1, int(timeout_s))}",
+        settings["m93_target"],
+        settings["remote_command"],
+        "api",
+    ]
+    try:
+        done = subprocess.run(
+            argv,
+            input=json.dumps(envelope),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s + 1.0,
+        )
+    except subprocess.TimeoutExpired:
+        return None, "m93 connection timed out"
+    except OSError as exc:
+        return None, f"Could not run ssh: {exc}"
+    if done.returncode != 0:
+        err = (done.stderr or done.stdout or "").strip().splitlines()
+        return None, err[-1] if err else f"ssh exited with code {done.returncode}"
+    try:
+        reply = json.loads(done.stdout)
+        status = int(reply["status"])
+        body = reply["body"]
+    except (ValueError, KeyError, TypeError):
+        return None, "Invalid response from m93"
+    if status != 200 or not isinstance(body, dict):
+        msg = (body.get("error") or {}).get("message") if isinstance(body, dict) else None
+        return None, msg or f"m93 returned HTTP {status}"
+    return body, None
+
+
+def _fetch_local_exec_status(
+    settings: dict[str, str], timeout_s: float = DEFAULT_EXEC_TIMEOUT_S
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Fallback: read local omarchy compute-exec status when m93 is unreachable."""
+    argv = [settings["exec_command"], "status"]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return None, "compute-exec status timed out"
+    except OSError as exc:
+        return None, f"compute-exec unavailable: {exc}"
+    if done.returncode != 0:
+        err = (done.stderr or done.stdout or "").strip().splitlines()
+        return None, err[-1] if err else f"compute-exec exited {done.returncode}"
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        return None, "Invalid JSON from compute-exec"
+    if not isinstance(data, dict) or not data.get("ok"):
+        return None, str(data.get("error") or "compute-exec returned an error")
+    return data, None
+
+
+def _build_summary_counts(
+    resources: list[dict[str, Any]],
+    jobs: list[dict[str, Any]],
+    alarms: list[dict[str, Any]],
+    taking: list[str],
+) -> dict[str, Any]:
+    by_name = {str(r.get("name", "")): r for r in resources}
+    gpu = by_name.get("omarchy-gpu") or {}
+    cpu = by_name.get("omarchy-cpu") or {}
+    running_count = sum(1 for j in jobs if j.get("state") in ACTIVE_STATES)
+    queued_count = sum(1 for j in jobs if j.get("state") == "queued")
+    choosing_count = sum(1 for j in jobs if j.get("state") == "choosing")
+    gpu_reserved = bool(gpu.get("reserved"))
+    cpu_reserved = bool(cpu.get("reserved"))
+    return {
+        "running_count": running_count,
+        "queued_count": queued_count,
+        "choosing_count": choosing_count,
+        "alarm_count": len(alarms),
+        "gpu_reserved": gpu_reserved,
+        "cpu_reserved": cpu_reserved,
+        "gpu_reserved_since": gpu.get("reserved_since"),
+        "cpu_reserved_since": cpu.get("reserved_since"),
+        "gpu_reserved_until": gpu.get("reserved_until"),
+        "cpu_reserved_until": cpu.get("reserved_until"),
+        "gpu_busy": bool(gpu.get("current_job")),
+        "cpu_busy": bool(cpu.get("current_job")),
+        "gpu_taking": "omarchy-gpu" in taking,
+        "cpu_taking": "omarchy-cpu" in taking,
+        "any_reserved": gpu_reserved or cpu_reserved,
+        "all_reserved": gpu_reserved and cpu_reserved,
+    }
+
+
+def _ordered_resources(raw_by_name: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    ordered: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for name in RESOURCE_ORDER:
+        if name in raw_by_name:
+            ordered.append(raw_by_name[name])
+            seen.add(name)
+    for name, item in raw_by_name.items():
+        if name not in seen:
+            ordered.append(item)
+    return ordered
+
+
+def cmd_snapshot(settings: dict[str, str], now: float | None = None) -> dict[str, Any]:
+    t = time.time() if now is None else now
+    local_res, local_res_present = read_local_reservations(now=t)
+    m93_data, m93_err = _fetch_m93_summary(settings)
+
+    if m93_data is not None:
+        colab_enabled = bool(m93_data.get("colab_enabled", False))
+        colab_status = "enabled" if colab_enabled else "disabled"
+        raw_by_name: dict[str, dict[str, Any]] = {}
+        for r in m93_data.get("resources") or []:
+            name = str(r.get("name") or "")
+            if not name:
+                continue
+            item = dict(r)
+            item["enabled"] = True if not name.startswith("colab-") else colab_enabled
+            if name in ("omarchy-gpu", "omarchy-cpu"):
+                loc = local_res.get(name)
+                if loc is not None:
+                    item["reserved"] = True
+                    item["reserved_since"] = loc.get("since")
+                    item["reserved_until"] = loc.get("until")
+                elif local_res_present:
+                    item["reserved"] = False
+                    item["reserved_since"] = None
+                    item["reserved_until"] = None
+                else:
+                    item["reserved_since"] = None
+                    item["reserved_until"] = None
+            raw_by_name[name] = item
+        # Always include all four canonical resources so Colab stays visible even when disabled.
+        for name in RESOURCE_ORDER:
+            if name not in raw_by_name:
+                raw_by_name[name] = {
+                    "name": name,
+                    "title": DEFAULT_TITLES[name],
+                    "description": "",
+                    "queue_state": "open",
+                    "reserved": False,
+                    "reserved_since": None,
+                    "reserved_until": None,
+                    "enabled": not name.startswith("colab-") or colab_enabled,
+                    "alarms": [],
+                    "current_job": None,
+                    "queued": 0,
+                }
+        resources = _ordered_resources(raw_by_name)
+        jobs = list(m93_data.get("jobs") or [])
+        recent_finished = list(m93_data.get("recent_finished") or [])
+        alarms = list(m93_data.get("alarms") or [])
+        taking = list(m93_data.get("taking") or [])
+        return {
+            "contractVersion": CONTRACT_VERSION,
+            "ok": True,
+            "mode": "online",
+            "fetched_at": t,
+            "warning": None,
+            "colab_enabled": colab_enabled,
+            "colab_status": colab_status,
+            "omarchy_online": bool(m93_data.get("omarchy_online", True)),
+            "balance": m93_data.get("balance"),
+            "resources": resources,
+            "jobs": jobs,
+            "recent_finished": recent_finished,
+            "alarms": alarms,
+            "taking": taking,
+            "summary": _build_summary_counts(resources, jobs, alarms, taking),
+        }
+
+    # m93 is unreachable: fall back to local compute-exec status so DND stays functional.
+    local_status, local_err = _fetch_local_exec_status(settings)
+    if local_status is not None or local_res:
+        attempts = (local_status or {}).get("attempts") or {}
+        reserved_names = set((local_status or {}).get("reserved") or ()) | set(local_res.keys())
+        local_jobs: list[dict[str, Any]] = []
+        current_by_res: dict[str, str] = {}
+        for aid, info in attempts.items():
+            if not isinstance(info, dict) or info.get("result") is not None:
+                continue
+            res_name = str(info.get("resource") or "")
+            job_id = str(aid).rsplit("-", 1)[0]
+            state = str(info.get("state") or "running")
+            if res_name and res_name not in current_by_res:
+                current_by_res[res_name] = job_id
+            local_jobs.append(
+                {
+                    "id": job_id,
+                    "title": str(info.get("title") or job_id),
+                    "kind": "gpu" if res_name.endswith("-gpu") else "cpu",
+                    "class": str(info.get("job_class") or ""),
+                    "resource": res_name,
+                    "state": state,
+                    "state_reason": "local",
+                    "lane": "normal",
+                    "submitted_at": 0,
+                    "updated_at": t,
+                    "run_seconds": 0,
+                    "accel": None,
+                    "local_only": False,
+                }
+            )
+        alarms: list[dict[str, Any]] = []
+        if (local_status or {}).get("foreign_gpu"):
+            alarms.append(
+                {
+                    "resource": "omarchy-gpu",
+                    "kind": "foreign_gpu_process",
+                    "detail": "External compute process on GPU",
+                    "raised_at": t,
+                }
+            )
+        for stuck_res in (local_status or {}).get("stuck") or ():
+            alarms.append(
+                {
+                    "resource": str(stuck_res),
+                    "kind": "stuck",
+                    "detail": "Process did not exit",
+                    "raised_at": t,
+                }
+            )
+        resources = []
+        for res_name in RESOURCE_ORDER:
+            is_colab = res_name.startswith("colab-")
+            loc = local_res.get(res_name)
+            resources.append(
+                {
+                    "name": res_name,
+                    "title": DEFAULT_TITLES[res_name],
+                    "description": "",
+                    "queue_state": "open",
+                    "reserved": (not is_colab) and (res_name in reserved_names),
+                    "reserved_since": loc.get("since") if (loc and not is_colab) else None,
+                    "reserved_until": loc.get("until") if (loc and not is_colab) else None,
+                    "enabled": not is_colab,
+                    "alarms": [a for a in alarms if a["resource"] == res_name],
+                    "current_job": None if is_colab else current_by_res.get(res_name),
+                    "queued": 0,
+                }
+            )
+        return {
+            "contractVersion": CONTRACT_VERSION,
+            "ok": True,
+            "mode": "local_fallback",
+            "fetched_at": t,
+            "warning": f"m93 unreachable ({m93_err}) — local mode",
+            "colab_enabled": None,
+            "colab_status": "unavailable",
+            "omarchy_online": True,
+            "balance": None,
+            "resources": resources,
+            "jobs": local_jobs,
+            "recent_finished": [],
+            "alarms": alarms,
+            "taking": [],
+            "summary": _build_summary_counts(resources, local_jobs, alarms, []),
+        }
+
+    return {
+        "contractVersion": CONTRACT_VERSION,
+        "ok": False,
+        "mode": "offline",
+        "fetched_at": t,
+        "error": {
+            "code": "OFFLINE",
+            "message": m93_err or local_err or "m93 and local compute-exec unreachable",
+        },
+    }
+
+
+def cmd_dnd(
+    settings: dict[str, str],
+    action: str,
+    target: str,
+    *,
+    now_flag: bool = False,
+) -> dict[str, Any]:
+    argv = [settings["compute_bin"], action, target]
+    if action == "take" and now_flag:
+        argv.append("--now")
+    argv.append("--json")
+    timeout = TAKE_TIMEOUT_S if (action == "take" and not now_flag) else FAST_ACTION_TIMEOUT_S
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {
+            "contractVersion": CONTRACT_VERSION,
+            "ok": False,
+            "action": action,
+            "resource": target,
+            "now": now_flag,
+            "error": {"code": "TIMEOUT", "message": f"compute {action} timed out"},
+        }
+    except OSError as exc:
+        return {
+            "contractVersion": CONTRACT_VERSION,
+            "ok": False,
+            "action": action,
+            "resource": target,
+            "now": now_flag,
+            "error": {"code": "EXEC_ERROR", "message": f"Could not run compute: {exc}"},
+        }
+    parsed: Any = None
+    if done.stdout.strip():
+        try:
+            parsed = json.loads(done.stdout)
+        except ValueError:
+            parsed = {"raw": done.stdout.strip()}
+    if done.returncode != 0:
+        err_text = (done.stderr or done.stdout or "").strip().splitlines()
+        msg = err_text[-1] if err_text else f"compute {action} exited {done.returncode}"
+        return {
+            "contractVersion": CONTRACT_VERSION,
+            "ok": False,
+            "action": action,
+            "resource": target,
+            "now": now_flag,
+            "error": {"code": f"EXIT_{done.returncode}", "message": msg},
+        }
+    return {
+        "contractVersion": CONTRACT_VERSION,
+        "ok": True,
+        "action": action,
+        "resource": target,
+        "now": now_flag,
+        "result": parsed,
+    }
+
+
+def cmd_notify(title: str, body: str) -> dict[str, Any]:
+    notifier = shutil.which("notify-send")
+    if notifier:
+        try:
+            subprocess.Popen(
+                [notifier, "-a", "Compute Queue", title, body],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
+            pass
+    return {"contractVersion": CONTRACT_VERSION, "ok": True, "notified": bool(notifier)}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="compute-widget-helper")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("snapshot")
+    t = sub.add_parser("take")
+    t.add_argument("target", choices=["gpu", "cpu", "all"])
+    t.add_argument("--now", action="store_true")
+    g = sub.add_parser("give")
+    g.add_argument("target", choices=["gpu", "cpu", "all"])
+    n = sub.add_parser("notify")
+    n.add_argument("title")
+    n.add_argument("body")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = load_cli_settings()
+    if args.command == "snapshot":
+        out = cmd_snapshot(settings)
+    elif args.command == "take":
+        out = cmd_dnd(settings, "take", args.target, now_flag=bool(args.now))
+    elif args.command == "give":
+        out = cmd_dnd(settings, "give", args.target)
+    else:
+        out = cmd_notify(args.title, args.body)
+    print(json.dumps(out))
+    return 0 if out.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

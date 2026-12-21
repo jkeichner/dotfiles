@@ -10,6 +10,25 @@ from bootstrap.cli import detect_monitor_content
 class MonitorDetectionTests(unittest.TestCase):
     @patch("bootstrap.cli.shutil.which", return_value="/usr/bin/hyprctl")
     @patch("bootstrap.cli.subprocess.run")
+    def test_oled_profile_follows_the_display_and_only_applies_when_alone(self, run, _which):
+        oled = {
+            "description": "Microstep MAG 341C OLED 0x01010101", "name": "DP-2",
+            "width": 3440, "height": 1440, "refreshRate": 174.96, "x": 0, "y": 0, "scale": 1,
+        }
+        other = dict(oled, description="Other display", name="HDMI-A-1")
+        run.return_value.stdout = json.dumps([oled, {"disabled": True}])
+        profile = detect_monitor_content({"HYPRLAND_INSTANCE_SIGNATURE": "test"})
+        self.assertIn('bitdepth = 10', profile)
+        self.assertIn('r[3-3] w[t1]', profile)
+        self.assertIn('r[4-4] w[t1]', profile)
+        run.return_value.stdout = json.dumps([other, oled])
+        generic = detect_monitor_content({"HYPRLAND_INSTANCE_SIGNATURE": "test"})
+        self.assertNotIn("ultrawide_oled", generic)
+        self.assertIn('output = "DP-2"', generic)
+        self.assertIn('output = "HDMI-A-1"', generic)
+
+    @patch("bootstrap.cli.shutil.which", return_value="/usr/bin/hyprctl")
+    @patch("bootstrap.cli.subprocess.run")
     def test_renders_current_monitor_geometry(self, run, _which):
         run.return_value = CompletedProcess(
             ("hyprctl",),

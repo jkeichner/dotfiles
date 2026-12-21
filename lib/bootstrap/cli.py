@@ -354,9 +354,11 @@ def detect_monitor_content(environment: dict[str, str] | None = None) -> str | N
     if not isinstance(monitors, list) or not monitors:
         return None
     entries: list[tuple[str, str, str, float]] = []
+    ultrawide = False
     for monitor in monitors:
         if not isinstance(monitor, dict) or monitor.get("disabled"):
             continue
+        ultrawide = monitor.get("description") == "Microstep MAG 341C OLED 0x01010101"
         name = monitor.get("name")
         values = (monitor.get("width"), monitor.get("height"), monitor.get("refreshRate"), monitor.get("x"), monitor.get("y"), monitor.get("scale"))
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name):
@@ -369,6 +371,8 @@ def detect_monitor_content(environment: dict[str, str] | None = None) -> str | N
         entries.append((name, f"{int(width)}x{int(height)}@{float(refresh):.2f}", f"{int(x)}x{int(y)}", float(scale)))
     if not entries:
         return None
+    if len(entries) == 1 and ultrawide:
+        return (ROOT / "desktop/common/hardware/desktop-ultrawide-nvidia/.config/hypr/monitors.lua").read_text()
     # Omarchy 4.6 keeps its monitor defaults and GDK_SCALE in
     # default/hypr/monitors.lua and saves the monitor panel's choices in
     # ~/.local/state/omarchy/monitors/settings, which load after this file and
