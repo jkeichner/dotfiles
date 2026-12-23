@@ -33,8 +33,10 @@ replace("SUPER + SHIFT + O", "Obsidian", "Obsidian", "omarchy-launch-or-focus ^o
 replace("SUPER + A", "Select all", "Claude", "omarchy-launch-or-focus com.anthropic.Claude \"uwsm-app -- claude-desktop\"")
 replace("SUPER + SHIFT + A", "ChatGPT", "ChatGPT", "omarchy-launch-or-focus ^chatgpt$ \"uwsm-app -- chatgpt\"")
 add("SUPER + ALT + A", "Agent", "omarchy agent --pick")
-replace("SUPER + SHIFT + G", "Signal", "Messenger", messenger)
-add("SUPER + CTRL + G", "Messenger", messenger)
+replace("SUPER + SHIFT + G", "Signal", workspaces.caprine and "Caprine" or "Messenger", messenger)
+if not workspaces.caprine then
+  add("SUPER + CTRL + G", "Messenger", messenger)
+end
 replace("SUPER + SHIFT + ALT + G", "WhatsApp", "WhatsApp", whatsapp)
 replace("SUPER + SHIFT + CTRL + G", "Google Messages", "WhatsApp", whatsapp)
 

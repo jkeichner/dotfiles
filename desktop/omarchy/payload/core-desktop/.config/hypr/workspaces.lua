@@ -2,6 +2,8 @@
 -- workspace 2 to itself, VS Code and Neovim take 3 and YouTube 5. On a
 -- desktop VS Code and Neovim share 2 with T3 Code and YouTube takes 3.
 -- start-session-code and start-session-youtube make the same choice.
+-- A desktop also keeps Caprine instead of the Messenger web app;
+-- start-session-messenger makes that choice.
 local battery = io.popen("ls -d /sys/class/power_supply/BAT* 2>/dev/null")
 local laptop = false
 if battery then
@@ -12,4 +14,4 @@ end
 if laptop then
   return { code = "3", youtube = "5" }
 end
-return { code = "2", youtube = "3" }
+return { code = "2", youtube = "3", caprine = true }

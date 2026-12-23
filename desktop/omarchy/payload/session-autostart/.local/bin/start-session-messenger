@@ -2,6 +2,11 @@
 
 set -euo pipefail
 
+# Same choice as ~/.config/hypr/workspaces.lua: Caprine on a desktop.
+if ! compgen -G '/sys/class/power_supply/BAT*' >/dev/null; then
+  exec "$HOME/.local/bin/start-session-caprine"
+fi
+
 class_regex='^chrome-www\.facebook\.com__messages.*$'
 
 if "$HOME/.local/bin/hypr-find-client" "$class_regex" '4' >/dev/null 2>&1; then

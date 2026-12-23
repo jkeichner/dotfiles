@@ -23,6 +23,7 @@ o.window("^(Code|code|com\\.microsoft\\.VSCode)$", { workspace = workspaces.code
 o.window("^org\\.omarchy\\.nvim$", { workspace = workspaces.code })
 o.window("^chrome-(www\\.)?youtube\\.com__.*$", { workspace = workspaces.youtube .. " silent" })
 o.window("^chrome-www\\.facebook\\.com__messages.*$", { workspace = "4 silent" })
+o.window("^(caprine|Caprine)$", { workspace = "4 silent" })
 o.window("^chrome-web\\.whatsapp\\.com__.*$", { workspace = "4 silent" })
 o.window("^(vesktop|Vesktop)$", { workspace = "4 silent" })
 o.window("^steam$", { workspace = "5 silent" })
