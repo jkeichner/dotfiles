@@ -12,7 +12,6 @@ Item {
 
   property var snapshot: null
   property string mode: "unknown" // "unknown" | "online" | "local_fallback" | "offline"
-  property string lastWarning: ""
   property string lastError: ""
   property double lastUpdatedMs: 0
   property bool refreshing: refreshWorker.running
@@ -45,20 +44,15 @@ Item {
   property bool _refreshQueued: false
 
   property string _refreshStdout: ""
-  property string _refreshStderr: ""
   property string _gpuStdout: ""
-  property string _gpuStderr: ""
   property string _cpuStdout: ""
-  property string _cpuStderr: ""
   property string _forceStdout: ""
-  property string _forceStderr: ""
   property string _forceTarget: ""
 
   readonly property bool hasSnapshot: snapshot !== null
   readonly property var summary: snapshot && snapshot.summary ? snapshot.summary : ({})
   readonly property var resources: snapshot && Array.isArray(snapshot.resources) ? snapshot.resources : []
   readonly property var jobs: snapshot && Array.isArray(snapshot.jobs) ? snapshot.jobs : []
-  readonly property var alarms: snapshot && Array.isArray(snapshot.alarms) ? snapshot.alarms : []
   readonly property string colabStatus: snapshot && snapshot.colab_status ? String(snapshot.colab_status) : "unavailable"
   readonly property bool colabEnabled: colabStatus === "enabled"
   readonly property var balance: snapshot && snapshot.balance !== undefined ? snapshot.balance : null
@@ -153,7 +147,6 @@ Item {
     }
     _refreshQueued = false
     _refreshStdout = ""
-    _refreshStderr = ""
     refreshWorker.command = [helperPath, "snapshot"]
     refreshWorker.running = true
   }
@@ -277,7 +270,7 @@ Item {
     else noticeClearTimer.stop()
   }
 
-  function _applySnapshot(exitCode, stdout, stderr) {
+  function _applySnapshot(exitCode, stdout) {
     var payload = _parseJson(stdout)
     if (!payload || payload.contractVersion !== 1) {
       mode = "offline"
@@ -288,7 +281,6 @@ Item {
     if (payload.ok) {
       snapshot = payload
       lastUpdatedMs = Date.now()
-      lastWarning = payload.warning ? String(payload.warning) : ""
       lastError = ""
       if (stripNoticeIsError) _setStripNotice("", false)
       _reconcileConfirmations()
@@ -356,7 +348,6 @@ Item {
       _wasForcedCpu = true
     }
     _forceStdout = ""
-    _forceStderr = ""
     forceWorker.command = [helperPath, "take", target, "--now"]
     forceWorker.running = true
   }
@@ -369,7 +360,6 @@ Item {
       gpuTakeStartedMs = Date.now()
       pendingGpu = "taking"
       _gpuStdout = ""
-      _gpuStderr = ""
       gpuWorker.command = [helperPath, "take", "gpu"]
       gpuWorker.running = true
     } else {
@@ -378,7 +368,6 @@ Item {
       cpuTakeStartedMs = Date.now()
       pendingCpu = "taking"
       _cpuStdout = ""
-      _cpuStderr = ""
       cpuWorker.command = [helperPath, "take", "cpu"]
       cpuWorker.running = true
     }
@@ -389,19 +378,17 @@ Item {
     if (target === "gpu") {
       pendingGpu = "giving"
       _gpuStdout = ""
-      _gpuStderr = ""
       gpuWorker.command = [helperPath, "give", "gpu"]
       gpuWorker.running = true
     } else {
       pendingCpu = "giving"
       _cpuStdout = ""
-      _cpuStderr = ""
       cpuWorker.command = [helperPath, "give", "cpu"]
       cpuWorker.running = true
     }
   }
 
-  function _finishAction(target, wasGive, exitCode, stdout, stderr) {
+  function _finishAction(target, wasGive, exitCode, stdout) {
     var payload = _parseJson(stdout)
     var ok = payload ? !!payload.ok : (exitCode === 0)
     var stoppedTitle = target === "gpu" ? _stoppedTitleGpu : _stoppedTitleCpu
@@ -475,16 +462,10 @@ Item {
       waitForEnd: true
       onStreamFinished: root._refreshStdout = text
     }
-    stderr: StdioCollector {
-      id: refreshErr
-      waitForEnd: true
-      onStreamFinished: root._refreshStderr = text
-    }
     onExited: function(exitCode) {
       root._applySnapshot(
         exitCode,
-        String(refreshOut.text || root._refreshStdout || ""),
-        String(refreshErr.text || root._refreshStderr || "")
+        String(refreshOut.text || root._refreshStdout || "")
       )
       if (root._refreshQueued) {
         root._refreshQueued = false
@@ -502,16 +483,10 @@ Item {
       waitForEnd: true
       onStreamFinished: root._gpuStdout = text
     }
-    stderr: StdioCollector {
-      id: gpuErr
-      waitForEnd: true
-      onStreamFinished: root._gpuStderr = text
-    }
     onExited: function(exitCode) {
       root._finishAction(
         "gpu", root.pendingGpu === "giving", exitCode,
-        String(gpuOut.text || root._gpuStdout || ""),
-        String(gpuErr.text || root._gpuStderr || "")
+        String(gpuOut.text || root._gpuStdout || "")
       )
     }
   }
@@ -525,16 +500,10 @@ Item {
       waitForEnd: true
       onStreamFinished: root._cpuStdout = text
     }
-    stderr: StdioCollector {
-      id: cpuErr
-      waitForEnd: true
-      onStreamFinished: root._cpuStderr = text
-    }
     onExited: function(exitCode) {
       root._finishAction(
         "cpu", root.pendingCpu === "giving", exitCode,
-        String(cpuOut.text || root._cpuStdout || ""),
-        String(cpuErr.text || root._cpuStderr || "")
+        String(cpuOut.text || root._cpuStdout || "")
       )
     }
   }
@@ -547,11 +516,6 @@ Item {
       id: forceOut
       waitForEnd: true
       onStreamFinished: root._forceStdout = text
-    }
-    stderr: StdioCollector {
-      id: forceErr
-      waitForEnd: true
-      onStreamFinished: root._forceStderr = text
     }
     onExited: function(exitCode) {
       var target = root._forceTarget || "gpu"
